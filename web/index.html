@@ -2,116 +2,224 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>SonicDrop</title>
-  <meta name="description" content="Send photos, files and messages between devices using only sound." />
-  <meta name="theme-color" content="#2f6fde" />
+  <meta name="description" content="Send photos, files and messages between devices using only sound. No Wi-Fi, no Bluetooth, no cables." />
+  <meta name="theme-color" content="#05070a" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/icon-180.png" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
-  <main>
-    <header>
-      <h1>SonicDrop</h1>
-      <p class="sub">Send photos, files and messages between devices using only sound: no Wi-Fi, Bluetooth or cables. <span id="offline"></span></p>
-    </header>
+  <div class="noise" aria-hidden="true"></div>
 
-    <section class="card controls">
-      <label>Mode
-        <select id="mode">
-          <option value="send">Send to another device</option>
-          <option value="receive">Receive from another device</option>
-          <option value="loopback">Loopback test: this device sends to itself</option>
-          <option value="sim">Simulated room test (no sound)</option>
-        </select>
-      </label>
-      <label>Profile
-        <select id="profile">
-          <option value="robust">robust: BPSK 1/2 (≈2.3 kbps)</option>
-          <option value="standard" selected>standard: QPSK 1/2 (≈4.5 kbps)</option>
-          <option value="fast">fast: QPSK 2/3 (≈6 kbps)</option>
-          <option value="turbo">turbo: 16-QAM 1/2 (≈9 kbps)</option>
-        </select>
-      </label>
-      <label id="whatRow">What to send
-        <select id="what">
-          <option value="photo">A photo or file</option>
-          <option value="text">A text message</option>
-          <option value="test">Random test data</option>
-        </select>
-      </label>
-      <label id="fileRow">Photo or file
-        <input id="file" type="file" />
-      </label>
-      <label id="textRow" class="wide" hidden>Message
-        <textarea id="text" rows="3" maxlength="4000" placeholder="Type something to send by sound…"></textarea>
-      </label>
-      <label id="sizeRow" hidden>Test data size
-        <select id="size">
-          <option value="1000">1 KB</option>
-          <option value="4000" selected>4 KB</option>
-          <option value="15000">15 KB (a small photo)</option>
-        </select>
-      </label>
-      <div id="photoBox" class="photo wide" hidden>
-        <img id="thumb" alt="Photo to send" />
-        <div class="photoCtl">
-          <label>Photo size <span id="pxVal">480 px</span>
-            <input id="px" type="range" min="128" max="1280" step="32" value="480" />
-          </label>
-          <label class="check"><input id="original" type="checkbox" /> Send the original file (no shrinking)</label>
-        </div>
-      </div>
-      <p class="estimate wide" id="estimate"></p>
-      <label id="scenarioRow" hidden>Simulated room
-        <select id="scenario"></select>
-      </label>
-      <label id="volumeRow">Volume <span id="volumeVal">70%</span>
-        <input id="volume" type="range" min="5" max="100" value="70" />
-      </label>
-      <div class="buttons">
-        <button id="start" class="primary">Start</button>
-        <button id="stop" disabled>Stop</button>
-      </div>
-      <p class="hint" id="hint">Turn the Mac's volume up, and keep the room fairly quiet for the first test.</p>
-    </section>
+  <nav class="nav">
+    <a class="brand" href="#top" aria-label="SonicDrop home">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="4" y="13" width="3" height="6" rx="1.5"/><rect x="9.5" y="9" width="3" height="14" rx="1.5"/><rect x="15" y="4" width="3" height="24" rx="1.5"/><rect x="20.5" y="9" width="3" height="14" rx="1.5"/><rect x="26" y="13" width="3" height="6" rx="1.5"/></svg>
+      <span>SONIC<b>DROP</b></span>
+    </a>
+    <div class="navlinks">
+      <a href="#how">How it works</a>
+      <a href="#noise">Noise</a>
+      <a href="https://github.com/chinmay6537/sonicdrop" rel="noopener">GitHub</a>
+      <a class="navcta" href="#app">Launch</a>
+    </div>
+  </nav>
 
-    <section class="card">
-      <div class="statusline"><span id="status">Idle</span><span id="clock"></span></div>
-      <div class="meter" title="Microphone level"><div id="level"></div></div>
-      <div class="progress" title="File progress"><div id="progress"></div></div>
-      <dl class="stats">
-        <div><dt>Chirps found</dt><dd id="sDet">0</dd></div>
-        <div><dt>Frames OK</dt><dd id="sOk">0</dd></div>
-        <div><dt>Frames bad</dt><dd id="sBad">0</dd></div>
-        <div><dt>Headers lost</dt><dd id="sHdr">0</dd></div>
-        <div><dt>SNR</dt><dd id="sSnr">–</dd></div>
-        <div><dt>Clock drift</dt><dd id="sDrift">–</dd></div>
-        <div><dt>Blocks</dt><dd id="sBlocks">–</dd></div>
-        <div><dt>Speed</dt><dd id="sSpeed">–</dd></div>
+  <header class="hero" id="top">
+    <canvas id="heroCanvas" aria-hidden="true"></canvas>
+    <div class="heroInner">
+      <p class="eyebrow"><span class="dot"></span> Acoustic data link · <span id="offline">loads once, then works offline</span></p>
+      <h1>Data, carried<br />by <span class="glow">sound</span>.</h1>
+      <p class="lede">No Wi-Fi. No Bluetooth. No cables. Just one device's speaker and another's microphone. SonicDrop turns photos, files and messages into sound and back again.</p>
+      <div class="ctas">
+        <button class="btn btn-primary" data-go="send"><span>Send something</span><i aria-hidden="true">→</i></button>
+        <button class="btn btn-ghost" data-go="receive"><span>Receive</span></button>
+      </div>
+      <dl class="ticker">
+        <div><dt>Tones at once</dt><dd data-count="176">176</dd></div>
+        <div><dt>Peak speed</dt><dd><span data-count="9.1" data-dec="1">9.1</span><small> kbps</small></dd></div>
+        <div><dt>Band</dt><dd>4–12<small> kHz</small></dd></div>
+        <div><dt>Radios used</dt><dd data-count="0">0</dd></div>
       </dl>
-      <h2>Signal quality per frequency band</h2>
-      <div class="bands" id="bands"></div>
-      <div class="bandaxis"><span>4 kHz</span><span>8 kHz</span><span>12 kHz</span></div>
-    </section>
+    </div>
+    <a class="scrollcue" href="#how" aria-label="Scroll to how it works"><span></span></a>
+  </header>
 
-    <section class="card" id="resultCard" hidden>
-      <h2>Received</h2>
+  <section class="section" id="how">
+    <p class="kicker">// how it works</p>
+    <h2 class="title">Four steps from file to sound and back.</h2>
+    <div class="steps">
+      <article class="step reveal">
+        <span class="num">01</span>
+        <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M10 14h28M10 24h20M10 34h24" /><circle cx="38" cy="30" r="6" /></svg>
+        <h3>Shrink &amp; split</h3>
+        <p>Photos are resized and re-encoded, then cut into blocks. A fountain code makes endless mixes of the blocks: <em>any</em> K of them rebuild the file.</p>
+      </article>
+      <article class="step reveal">
+        <span class="num">02</span>
+        <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M6 30v-6M12 34V18M18 30V12M24 36V20M30 30v-14M36 34V22M42 30v-8" /></svg>
+        <h3>Sing 176 notes</h3>
+        <p>Each block is protected with error correction and played as 176 tones at once between 4 and 12 kHz, above most speech, hum and music.</p>
+      </article>
+      <article class="step reveal">
+        <span class="num">03</span>
+        <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M6 36c6 0 6-24 12-24s6 24 12 24 6-24 12-24" /></svg>
+        <h3>Lock on</h3>
+        <p>A frequency sweep marks every frame. The receiver finds it even below the noise floor, then learns the room's echo and each tone's noise as it decodes.</p>
+      </article>
+      <article class="step reveal">
+        <span class="num">04</span>
+        <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="10" y="10" width="28" height="28" rx="4" /><path d="M17 25l5 5 9-11" /></svg>
+        <h3>Rebuild</h3>
+        <p>Every frame carries a checksum. Bad frames are dropped, never re-sent: the receiver simply waits for the next good one until the file is whole.</p>
+      </article>
+    </div>
+  </section>
+
+  <section class="section" id="noise">
+    <p class="kicker">// built for real rooms</p>
+    <h2 class="title">It ignores the world around it.</h2>
+    <div class="noiseGrid">
+      <div class="noiseList reveal">
+        <div class="row"><span class="tag ok">PASS</span><div><b>People talking</b><p>Speech energy is mostly below 4 kHz. A band-pass filter removes it before decoding starts.</p></div></div>
+        <div class="row"><span class="tag ok">PASS</span><div><b>Fan and electronics whine</b><p>Tones far louder than their neighbours are spotted and trusted less, so one whine can't spoil a frame.</p></div></div>
+        <div class="row"><span class="tag ok">PASS</span><div><b>Claps and knocks</b><p>Pilot tones catch sudden bursts symbol by symbol, and interleaving spreads the damage thin.</p></div></div>
+        <div class="row"><span class="tag ok">PASS</span><div><b>Echo and clock drift</b><p>Room echo and 120 ppm of clock mismatch between devices are tracked continuously.</p></div></div>
+      </div>
+      <div class="bench reveal" aria-label="Simulated time to send a 15 KB photo">
+        <p class="benchTitle">Time to send a 15 KB photo <small>simulated, best profile</small></p>
+        <div class="bar" style="--w: 20%"><span>Quiet room</span><b>13 s</b></div>
+        <div class="bar" style="--w: 29%"><span>Office chatter</span><b>19 s</b></div>
+        <div class="bar" style="--w: 39%"><span>Fan whine</span><b>26 s</b></div>
+        <div class="bar" style="--w: 39%"><span>Everything at once</span><b>26 s</b></div>
+        <div class="bar" style="--w: 67%"><span>Echoey hall</span><b>45 s</b></div>
+        <div class="bar warn" style="--w: 100%"><span>Loud café</span><b>67 s</b></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section app" id="app">
+    <p class="kicker">// console</p>
+    <h2 class="title">Transmit.</h2>
+
+    <div class="modes" role="tablist" aria-label="Mode">
+      <button role="tab" data-mode="send">Send</button>
+      <button role="tab" data-mode="receive">Receive</button>
+      <button role="tab" data-mode="loopback">Loopback test</button>
+      <button role="tab" data-mode="sim">Simulated room</button>
+    </div>
+    <select id="mode" hidden>
+      <option value="send">Send</option>
+      <option value="receive">Receive</option>
+      <option value="loopback">Loopback</option>
+      <option value="sim">Simulated</option>
+    </select>
+
+    <div class="console">
+      <div class="panel controls">
+        <div class="panelHead"><span>Payload</span><span class="led" id="led"></span></div>
+        <label id="whatRow">What to send
+          <select id="what">
+            <option value="photo">A photo or file</option>
+            <option value="text">A text message</option>
+            <option value="test">Random test data</option>
+          </select>
+        </label>
+        <label id="fileRow" class="file">
+          <input id="file" type="file" />
+          <span class="fileBox"><b>Choose a photo or file</b><small>Photos are shrunk before sending</small></span>
+        </label>
+        <label id="textRow" hidden>Message
+          <textarea id="text" rows="3" maxlength="4000" placeholder="Type something to send by sound…"></textarea>
+        </label>
+        <label id="sizeRow" hidden>Test data size
+          <select id="size">
+            <option value="1000">1 KB</option>
+            <option value="4000" selected>4 KB</option>
+            <option value="15000">15 KB (a small photo)</option>
+          </select>
+        </label>
+        <div id="photoBox" class="photo" hidden>
+          <img id="thumb" alt="Photo to send" />
+          <div class="photoCtl">
+            <label>Photo size <span id="pxVal">480 px</span>
+              <input id="px" type="range" min="128" max="1280" step="32" value="480" />
+            </label>
+            <label class="check"><input id="original" type="checkbox" /> Send the original file</label>
+          </div>
+        </div>
+        <p class="estimate" id="estimate"></p>
+        <label>Profile
+          <select id="profile">
+            <option value="robust">Robust · BPSK 1/2 · ≈2.3 kbps</option>
+            <option value="standard" selected>Standard · QPSK 1/2 · ≈4.5 kbps</option>
+            <option value="fast">Fast · QPSK 2/3 · ≈6 kbps</option>
+            <option value="turbo">Turbo · 16-QAM 1/2 · ≈9 kbps</option>
+          </select>
+        </label>
+        <label id="scenarioRow" hidden>Simulated room
+          <select id="scenario"></select>
+        </label>
+        <label id="volumeRow">Volume <span id="volumeVal">70%</span>
+          <input id="volume" type="range" min="5" max="100" value="70" />
+        </label>
+        <div class="buttons">
+          <button id="start" class="btn btn-primary"><span>Start</span></button>
+          <button id="stop" class="btn btn-ghost" disabled><span>Stop</span></button>
+        </div>
+        <p class="hint" id="hint"></p>
+      </div>
+
+      <div class="panel telemetry">
+        <div class="panelHead"><span id="status">Idle</span><span id="clock"></span></div>
+        <div class="scope">
+          <canvas id="waterfall" aria-label="Live spectrum of the sound"></canvas>
+          <div class="scopeAxis"><span>0</span><span>4 kHz</span><span>8 kHz</span><span>12 kHz</span><span>16 kHz</span></div>
+        </div>
+        <div class="meters">
+          <div class="meter" title="Microphone level"><div id="level"></div></div>
+          <div class="progress" title="File progress"><div id="progress"></div></div>
+        </div>
+        <dl class="stats">
+          <div><dt>Chirps</dt><dd id="sDet">0</dd></div>
+          <div><dt>Frames OK</dt><dd id="sOk">0</dd></div>
+          <div><dt>Frames bad</dt><dd id="sBad">0</dd></div>
+          <div><dt>Headers lost</dt><dd id="sHdr">0</dd></div>
+          <div><dt>SNR</dt><dd id="sSnr">–</dd></div>
+          <div><dt>Drift</dt><dd id="sDrift">–</dd></div>
+          <div><dt>Blocks</dt><dd id="sBlocks">–</dd></div>
+          <div><dt>Speed</dt><dd id="sSpeed">–</dd></div>
+        </dl>
+        <p class="subhead">Signal quality per band</p>
+        <div class="bands" id="bands"></div>
+        <div class="bandaxis"><span>4 kHz</span><span>8 kHz</span><span>12 kHz</span></div>
+      </div>
+    </div>
+
+    <div class="panel result" id="resultCard" hidden>
+      <div class="panelHead"><span>Received</span></div>
       <p id="result"></p>
       <img id="preview" alt="Received image" hidden />
-      <a id="download" class="button" hidden>Save received file</a>
-    </section>
+      <a id="download" class="btn btn-ghost" hidden><span>Save received file</span></a>
+    </div>
 
-    <section class="card">
-      <h2>Debug</h2>
-      <p class="hint">Save what the mic heard. Replay it offline with <code>node bench/decode-wav.ts</code>.</p>
-      <button id="saveWav" disabled>Save mic recording (WAV)</button>
+    <details class="panel debug">
+      <summary>Debug log &amp; recording</summary>
+      <p class="hint">Save what the mic heard, then replay it offline with <code>node bench/decode-wav.ts</code>.</p>
+      <button id="saveWav" class="btn btn-ghost" disabled><span>Save mic recording (WAV)</span></button>
       <pre id="log"></pre>
-    </section>
-  </main>
+    </details>
+  </section>
+
+  <footer class="footer">
+    <span>SONIC<b>DROP</b>: open source, runs entirely in your browser.</span>
+    <a href="https://github.com/chinmay6537/sonicdrop" rel="noopener">github.com/chinmay6537/sonicdrop</a>
+  </footer>
+
   <script type="module" src="./main.ts"></script>
 </body>
 </html>

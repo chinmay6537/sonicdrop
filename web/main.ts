@@ -13,6 +13,7 @@ import { FRAME_SECONDS } from '../src/modem/frame.ts';
 import { PACKET_HEADER } from '../src/fountain/fountain.ts';
 import { compressImage } from './compress.ts';
 import type { Compressed } from './compress.ts';
+import { startHero, startReveals, Waterfall } from './visuals.ts';
 
 type Mode = 'loopback' | 'send' | 'receive' | 'sim';
 
@@ -28,6 +29,7 @@ const originalBox = $<HTMLInputElement>('original');
 let photoBitmap: ImageBitmap | null = null;
 let compressed: Compressed | null = null;
 let estimateSeq = 0;
+let running = false;
 
 const scenarioSel = $<HTMLSelectElement>('scenario');
 const volume = $<HTMLInputElement>('volume');
@@ -69,6 +71,20 @@ function updateVisibility() {
     sim: 'Runs the transmitter through the simulated room, all inside this page. No sound is played.',
   }[mode];
 }
+const tabs = document.querySelectorAll<HTMLButtonElement>('.modes button');
+function setMode(m: Mode) {
+  if (running) return;
+  modeSel.value = m;
+  tabs.forEach((b) => b.setAttribute('aria-selected', String(b.dataset.mode === m)));
+  updateVisibility();
+}
+tabs.forEach((b) => (b.onclick = () => setMode(b.dataset.mode as Mode)));
+document.querySelectorAll<HTMLButtonElement>('[data-go]').forEach((b) => {
+  b.onclick = () => {
+    setMode(b.dataset.go as Mode);
+    $('app').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  };
+});
 modeSel.onchange = updateVisibility;
 whatSel.onchange = updateVisibility;
 profileSel.onchange = () => void updateEstimate();
@@ -82,6 +98,13 @@ pxInput.oninput = () => {
 fileInput.onchange = async () => {
   photoBitmap = null;
   const f = fileInput.files?.[0];
+  const box = document.querySelector('.fileBox')!;
+  box.innerHTML = '';
+  const b = document.createElement('b');
+  const sm = document.createElement('small');
+  b.textContent = f ? f.name : 'Choose a photo or file';
+  sm.textContent = f ? `${(f.size / 1024).toFixed(f.size < 10240 ? 1 : 0)} KB · tap to change` : 'Photos are shrunk before sending';
+  box.append(b, sm);
   if (f && f.type.startsWith('image/')) {
     try { photoBitmap = await createImageBitmap(f); } catch { photoBitmap = null; }
   }
@@ -91,7 +114,10 @@ volume.oninput = () => {
   $('volumeVal').textContent = `${volume.value}%`;
   if (gain) gain.gain.value = Number(volume.value) / 100;
 };
-updateVisibility();
+setMode('send');
+startHero($<HTMLCanvasElement>('heroCanvas'));
+startReveals();
+const waterfall = new Waterfall($<HTMLCanvasElement>('waterfall'));
 
 // ------------------------------------------------------------------ session state
 
@@ -108,7 +134,8 @@ let pump: number | null = null;
 let nextPlayTime = 0;
 let startedAt = 0;
 let firstFrameAt = -1;
-let running = false;
+let analyser: AnalyserNode | null = null;
+const scope = new Float32Array(1024);
 const MAX_RECORD = SAMPLE_RATE * 180;
 
 const WORKLET = `
@@ -198,6 +225,8 @@ async function start() {
   stopBtn.disabled = false;
   saveWavBtn.disabled = true;
   resetUi();
+  waterfall.clear();
+  setState('running');
   recording = [];
   recorded = 0;
   firstFrameAt = -1;
@@ -239,6 +268,7 @@ async function start() {
       gain = ctx.createGain();
       gain.gain.value = Number(volume.value) / 100;
       gain.connect(ctx.destination);
+      if (mode === 'send') { analyser = ctx.createAnalyser(); analyser.fftSize = 1024; gain.connect(analyser); }
       nextPlayTime = ctx.currentTime + 0.3;
       schedulePlayback();
     }
@@ -248,6 +278,7 @@ async function start() {
   } catch (e) {
     log(`error: ${(e as Error).message}`);
     setStatus(`Error: ${(e as Error).message}`);
+    setState('failed');
     await stop();
   }
 }
@@ -294,9 +325,11 @@ function tick() {
   schedulePlayback();
   const s = (performance.now() - startedAt) / 1000;
   $('clock').textContent = `${s.toFixed(1)} s`;
+  if (analyser) { analyser.getFloatTimeDomainData(scope); waterfall.push(scope); }
   if (tx && modeSel.value === 'send') $('sBlocks').textContent = `sent ${tx.framesSent} (${tx.blocks} needed)`;
 }
 
+let micChunks = 0;
 function onMic(chunk: Float32Array) {
   if (!rx) return;
   if (recorded < MAX_RECORD) { recording.push(chunk); recorded += chunk.length; }
@@ -304,6 +337,7 @@ function onMic(chunk: Float32Array) {
   for (let i = 0; i < chunk.length; i++) sq += chunk[i] * chunk[i];
   const db = 10 * Math.log10(sq / chunk.length + 1e-12);
   $('level').style.width = `${Math.max(0, Math.min(100, ((db + 70) / 70) * 100))}%`;
+  if (++micChunks % 2 === 0) waterfall.push(chunk);
   handle(rx.push(chunk));
 }
 
@@ -352,6 +386,7 @@ function showFile(bytes: Uint8Array, secs: number) {
   result.className = match === false ? 'bad' : 'ok';
   log(result.textContent);
   setStatus(match === false ? 'Received, but corrupted' : 'Received ✓');
+  setState(match === false ? 'failed' : 'done');
   if (env) {
     const blob = new Blob([env.data as Uint8Array<ArrayBuffer>], { type: env.mime });
     const url = URL.createObjectURL(blob);
@@ -390,7 +425,7 @@ function runSimulation() {
     }
     $('clock').textContent = `${(pos / SAMPLE_RATE).toFixed(1)} s of audio`;
     if (pos >= micSig.length && running) {
-      if ($('resultCard').hidden) setStatus('Simulation ended: file not received');
+      if ($('resultCard').hidden) { setStatus('Simulation ended: file not received'); setState('failed'); }
       void stop();
     }
   }, 100);
@@ -401,6 +436,12 @@ async function keepAwake() {
   try {
     wakeLock = await (navigator as Navigator & { wakeLock?: { request(t: string): Promise<{ release(): Promise<void> }> } }).wakeLock?.request('screen') ?? null;
   } catch { wakeLock = null; }
+}
+
+function setState(s: 'running' | 'done' | 'failed' | 'idle') {
+  document.body.classList.remove('running', 'done', 'failed');
+  if (s !== 'idle') document.body.classList.add(s);
+  tabs.forEach((b) => (b.disabled = s === 'running'));
 }
 
 function setStatus(s: string) {
@@ -421,6 +462,8 @@ async function stop() {
   if (ctx) await ctx.close().catch(() => {});
   ctx = null;
   gain = null;
+  analyser = null;
+  if (document.body.classList.contains('running')) setState('idle');
   startBtn.disabled = false;
   stopBtn.disabled = true;
   saveWavBtn.disabled = recorded === 0;
@@ -446,7 +489,7 @@ saveWavBtn.onclick = saveWav;
 // no network at all (which is the point of a sound-only link).
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('/sw.js').then(
-    () => navigator.serviceWorker.ready.then(() => { $('offline').textContent = 'Works offline.'; }),
+    () => navigator.serviceWorker.ready.then(() => { $('offline').textContent = 'cached · works offline'; }),
     () => {},
   );
 }
