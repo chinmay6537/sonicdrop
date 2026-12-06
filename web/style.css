@@ -280,3 +280,34 @@ pre#log { font: 12px/1.5 var(--mono); color: var(--muted); background: var(--bg2
   .reveal { opacity: 1; transform: none; }
   .bench .bar::before { width: var(--w); }
 }
+
+/* ---------- receive progress card ---------- */
+.rxCard {
+  margin-top: 16px; padding: 16px; border: 1px solid var(--line2); border-radius: 14px;
+  background: linear-gradient(180deg, rgba(54, 228, 255, 0.05), rgba(54, 228, 255, 0.01));
+}
+.rxTop { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.rxPhase { font: 600 13px var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--cyan); display: inline-flex; align-items: center; gap: 8px; }
+.rxPhase::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; box-shadow: 0 0 10px currentColor; }
+.rxCard[data-phase="waiting"] .rxPhase { color: var(--muted); }
+.rxCard[data-phase="waiting"] .rxPhase::before,
+.rxCard[data-phase="locking"] .rxPhase::before,
+.rxCard[data-phase="receiving"] .rxPhase::before { animation: pulse 1.2s ease-in-out infinite; }
+.rxCard[data-phase="locking"] .rxPhase { color: var(--amber); }
+.rxCard[data-phase="done"] .rxPhase { color: var(--mint); }
+.rxCard[data-phase="done"] { border-color: rgba(93, 255, 168, 0.4); }
+.rxPct { font: 700 34px var(--mono); color: var(--text); font-variant-numeric: tabular-nums; }
+.rxBar { position: relative; height: 14px; margin: 10px 0 10px; border-radius: 7px; overflow: hidden; background: rgba(255, 255, 255, 0.05); border: 1px solid var(--line); }
+#rxFill { position: absolute; inset: 0 auto 0 0; width: 0; background: linear-gradient(90deg, rgba(54, 228, 255, 0.6), var(--cyan)); box-shadow: 0 0 16px rgba(54, 228, 255, 0.6); transition: width 0.4s ease; }
+.rxCard[data-phase="done"] #rxFill { background: var(--mint); box-shadow: 0 0 16px rgba(93, 255, 168, 0.6); }
+.rxCard[data-phase="receiving"] #rxFill::after {
+  content: ""; position: absolute; top: 0; bottom: 0; width: 40%; left: -60%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.45), transparent);
+  animation: shine 1.8s linear infinite;
+}
+.rxSegs { position: absolute; inset: 0; display: flex; }
+.rxSegs i { flex: 1; border-right: 1px solid rgba(5, 7, 10, 0.7); }
+.rxSegs i:last-child { border-right: 0; }
+.rxInfo { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 14px; font: 12px var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; }
+.rxTip { margin: 10px 0 0; font-size: 13px; color: var(--amber); }
+.rxTip:empty { display: none; }

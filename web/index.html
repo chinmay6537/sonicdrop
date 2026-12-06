@@ -171,6 +171,19 @@
           <button id="start" class="btn btn-primary"><span>Start</span></button>
           <button id="stop" class="btn btn-ghost" disabled><span>Stop</span></button>
         </div>
+        <div class="rxCard" id="rxCard" hidden aria-live="polite">
+          <div class="rxTop">
+            <span class="rxPhase" id="rxPhase">Waiting for sound</span>
+            <span class="rxPct" id="rxPct">0%</span>
+          </div>
+          <div class="rxBar"><div id="rxFill"></div><div class="rxSegs" id="rxSegs"></div></div>
+          <div class="rxInfo">
+            <span id="rxBlocks">– blocks</span>
+            <span id="rxSize">–</span>
+            <span id="rxEta">–</span>
+          </div>
+          <p class="rxTip" id="rxTip"></p>
+        </div>
         <p class="hint" id="hint"></p>
       </div>
 

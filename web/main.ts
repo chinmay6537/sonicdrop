@@ -208,6 +208,60 @@ async function updateEstimate() {
   }
 }
 
+// ------------------------------------------------------------------ receive progress
+
+type Phase = 'waiting' | 'locking' | 'receiving' | 'done';
+const rxs = {
+  phase: 'waiting' as Phase, fileId: -1, needed: 0, received: 0, fileLen: 0,
+  firstAt: -1, lastAt: -1, ok: 0, bad: 0, levelDb: -120, loudFor: 0,
+};
+const PHASE_TEXT: Record<Phase, string> = {
+  waiting: 'Waiting for sound',
+  locking: 'Signal heard · locking on',
+  receiving: 'Receiving',
+  done: 'Received',
+};
+const fmtBytes = (n: number) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`);
+
+function resetRx() {
+  Object.assign(rxs, { phase: 'waiting', fileId: -1, needed: 0, received: 0, fileLen: 0, firstAt: -1, lastAt: -1, ok: 0, bad: 0, loudFor: 0 });
+  $('rxSegs').innerHTML = '';
+  renderRx();
+}
+
+function renderRx() {
+  const card = $('rxCard');
+  card.dataset.phase = rxs.phase;
+  $('rxPhase').textContent = PHASE_TEXT[rxs.phase];
+  const pct = rxs.phase === 'done' ? 100 : rxs.needed ? Math.floor((100 * rxs.received) / rxs.needed) : 0;
+  $('rxPct').textContent = `${pct}%`;
+  $('rxFill').style.width = `${pct}%`;
+  $('rxBlocks').textContent = rxs.needed ? `${rxs.received} / ${rxs.needed} blocks` : '– blocks';
+  $('rxSize').textContent = rxs.fileLen ? `${fmtBytes(Math.round((rxs.fileLen * pct) / 100))} of ${fmtBytes(rxs.fileLen)}` : '–';
+  let eta = '–';
+  if (rxs.phase === 'done') eta = 'complete';
+  else if (rxs.received >= 2 && rxs.lastAt > rxs.firstAt) {
+    // Blocks arrive at a steady rate once frames are flowing.
+    const perBlock = (rxs.lastAt - rxs.firstAt) / SAMPLE_RATE / (rxs.received - 1);
+    const left = Math.max(0, rxs.needed - rxs.received) * perBlock;
+    eta = `~${left < 90 ? Math.ceil(left) + ' s' : (left / 60).toFixed(1) + ' min'} left`;
+  }
+  $('rxEta').textContent = eta;
+
+  // Segments: one per block, so the bar reads as pieces filling in.
+  const segs = $('rxSegs');
+  const want = rxs.needed > 0 && rxs.needed <= 80 ? rxs.needed : 0;
+  if (segs.childElementCount !== want) segs.innerHTML = '<i></i>'.repeat(want);
+
+  let tip = '';
+  if (rxs.phase === 'waiting' && rxs.loudFor > 6) tip = 'Hearing sound, but no SonicDrop signal yet. Is the sender playing?';
+  else if (rxs.phase === 'waiting' && running && rxs.levelDb < -60 && recorded > SAMPLE_RATE * 5) tip = 'Very quiet. Turn the sender’s volume up and bring the devices closer.';
+  else if (rxs.phase !== 'done' && rxs.bad >= 3 && rxs.bad > rxs.ok) tip = 'Many frames are damaged. Move the devices closer (10–20 cm) or pick a more robust profile on the sender.';
+  $('rxTip').textContent = tip;
+
+  if (running && modeSel.value !== 'send') document.title = rxs.phase === 'done' ? '✓ Received · SonicDrop' : rxs.phase === 'receiving' ? `${pct}% · SonicDrop` : 'Listening · SonicDrop';
+}
+
 function resetUi() {
   for (const id of ['sDet', 'sOk', 'sBad', 'sHdr']) $(id).textContent = '0';
   for (const id of ['sSnr', 'sDrift', 'sBlocks', 'sSpeed']) $(id).textContent = '–';
@@ -225,6 +279,8 @@ async function start() {
   stopBtn.disabled = false;
   saveWavBtn.disabled = true;
   resetUi();
+  resetRx();
+  $('rxCard').hidden = modeSel.value === 'send';
   waterfall.clear();
   setState('running');
   recording = [];
@@ -336,6 +392,8 @@ function onMic(chunk: Float32Array) {
   let sq = 0;
   for (let i = 0; i < chunk.length; i++) sq += chunk[i] * chunk[i];
   const db = 10 * Math.log10(sq / chunk.length + 1e-12);
+  rxs.levelDb = db;
+  if (rxs.phase === 'waiting' && db > -45) rxs.loudFor += chunk.length / SAMPLE_RATE;
   $('level').style.width = `${Math.max(0, Math.min(100, ((db + 70) / 70) * 100))}%`;
   if (++micChunks % 2 === 0) waterfall.push(chunk);
   handle(rx.push(chunk));
@@ -347,18 +405,38 @@ function handle(events: ReceiverEvent[]) {
     if (e.type === 'frame') {
       if (firstFrameAt < 0) firstFrameAt = e.at;
       showReport(e.report);
+      if (e.ok) rxs.ok++; else rxs.bad++;
+      if (e.packet && e.packet.fileId !== rxs.fileId) {
+        // A new transfer: start the count again.
+        Object.assign(rxs, { fileId: e.packet.fileId, fileLen: e.packet.fileLen, received: 0, needed: 0, firstAt: -1, lastAt: -1, ok: 1, bad: 0 });
+        if (rxs.phase === 'done') rxs.phase = 'locking';
+      }
+      if (rxs.phase === 'waiting') rxs.phase = 'locking';
       if (!e.ok) log(`frame at ${(e.at / SAMPLE_RATE).toFixed(2)} s failed CRC (SNR ${e.report.snrDb} dB)`);
     } else if (e.type === 'progress') {
       $('progress').style.width = `${(100 * e.received) / e.needed}%`;
+      if (rxs.phase !== 'done') {
+        rxs.phase = 'receiving';
+        rxs.received = e.received;
+        rxs.needed = e.needed;
+        const at = rx.position;
+        if (rxs.firstAt < 0) rxs.firstAt = at;
+        rxs.lastAt = at;
+      }
       $('sBlocks').textContent = `${e.received}/${e.needed}`;
     } else if (e.type === 'file') {
       const secs = (e.at - firstFrameAt) / SAMPLE_RATE;
       $('sSpeed').textContent = `${((e.data.length * 8) / secs / 1000).toFixed(2)} kbps`;
+      rxs.phase = 'done';
+      rxs.received = rxs.needed;
+      navigator.vibrate?.(120);
       showFile(e.data, secs);
       if (modeSel.value !== 'receive') void stop();
     }
   }
   const st = rx.stats;
+  if (rxs.phase === 'waiting' && st.detections > 0) rxs.phase = 'locking';
+  renderRx();
   $('sDet').textContent = String(st.detections);
   $('sOk').textContent = String(st.framesOk);
   $('sBad').textContent = String(st.framesBad);
@@ -463,6 +541,7 @@ async function stop() {
   ctx = null;
   gain = null;
   analyser = null;
+  document.title = 'SonicDrop';
   if (document.body.classList.contains('running')) setState('idle');
   startBtn.disabled = false;
   stopBtn.disabled = true;
