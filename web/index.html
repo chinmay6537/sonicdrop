@@ -3,23 +3,29 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>SonicDrop Lab</title>
+  <title>SonicDrop</title>
+  <meta name="description" content="Send photos, files and messages between devices using only sound." />
+  <meta name="theme-color" content="#2f6fde" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/icon-180.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
   <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
   <main>
     <header>
-      <h1>SonicDrop Lab</h1>
-      <p class="sub">Send data with sound only. This page tests the modem on real speakers and mics.</p>
+      <h1>SonicDrop</h1>
+      <p class="sub">Send photos, files and messages between devices using only sound: no Wi-Fi, Bluetooth or cables. <span id="offline"></span></p>
     </header>
 
     <section class="card controls">
       <label>Mode
         <select id="mode">
-          <option value="loopback">Loopback: this device sends to itself</option>
-          <option value="send">Send: play to another device</option>
-          <option value="receive">Receive: listen for another device</option>
-          <option value="sim">Simulated room (no audio hardware)</option>
+          <option value="send">Send to another device</option>
+          <option value="receive">Receive from another device</option>
+          <option value="loopback">Loopback test: this device sends to itself</option>
+          <option value="sim">Simulated room test (no sound)</option>
         </select>
       </label>
       <label>Profile
@@ -30,16 +36,36 @@
           <option value="turbo">turbo: 16-QAM 1/2 (≈9 kbps)</option>
         </select>
       </label>
-      <label id="sizeRow">Test data size
+      <label id="whatRow">What to send
+        <select id="what">
+          <option value="photo">A photo or file</option>
+          <option value="text">A text message</option>
+          <option value="test">Random test data</option>
+        </select>
+      </label>
+      <label id="fileRow">Photo or file
+        <input id="file" type="file" />
+      </label>
+      <label id="textRow" class="wide" hidden>Message
+        <textarea id="text" rows="3" maxlength="4000" placeholder="Type something to send by sound…"></textarea>
+      </label>
+      <label id="sizeRow" hidden>Test data size
         <select id="size">
           <option value="1000">1 KB</option>
           <option value="4000" selected>4 KB</option>
           <option value="15000">15 KB (a small photo)</option>
         </select>
       </label>
-      <label id="fileRow">Or send a file
-        <input id="file" type="file" />
-      </label>
+      <div id="photoBox" class="photo wide" hidden>
+        <img id="thumb" alt="Photo to send" />
+        <div class="photoCtl">
+          <label>Photo size <span id="pxVal">480 px</span>
+            <input id="px" type="range" min="128" max="1280" step="32" value="480" />
+          </label>
+          <label class="check"><input id="original" type="checkbox" /> Send the original file (no shrinking)</label>
+        </div>
+      </div>
+      <p class="estimate wide" id="estimate"></p>
       <label id="scenarioRow" hidden>Simulated room
         <select id="scenario"></select>
       </label>

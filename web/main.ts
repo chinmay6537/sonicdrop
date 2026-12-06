@@ -9,6 +9,10 @@ import type { ReceiverEvent } from '../src/modem/rx.ts';
 import { Transmitter } from '../src/modem/tx.ts';
 import { Prng } from '../src/dsp/prng.ts';
 import { SCENARIOS, simulate } from '../src/sim/channel.ts';
+import { FRAME_SECONDS } from '../src/modem/frame.ts';
+import { PACKET_HEADER } from '../src/fountain/fountain.ts';
+import { compressImage } from './compress.ts';
+import type { Compressed } from './compress.ts';
 
 type Mode = 'loopback' | 'send' | 'receive' | 'sim';
 
@@ -17,6 +21,14 @@ const modeSel = $<HTMLSelectElement>('mode');
 const profileSel = $<HTMLSelectElement>('profile');
 const sizeSel = $<HTMLSelectElement>('size');
 const fileInput = $<HTMLInputElement>('file');
+const whatSel = $<HTMLSelectElement>('what');
+const textInput = $<HTMLTextAreaElement>('text');
+const pxInput = $<HTMLInputElement>('px');
+const originalBox = $<HTMLInputElement>('original');
+let photoBitmap: ImageBitmap | null = null;
+let compressed: Compressed | null = null;
+let estimateSeq = 0;
+
 const scenarioSel = $<HTMLSelectElement>('scenario');
 const volume = $<HTMLInputElement>('volume');
 const startBtn = $<HTMLButtonElement>('start');
@@ -41,16 +53,40 @@ function updateVisibility() {
   const mode = modeSel.value as Mode;
   $('scenarioRow').hidden = mode !== 'sim';
   $('volumeRow').hidden = mode === 'receive' || mode === 'sim';
-  $('sizeRow').hidden = mode === 'receive';
-  $('fileRow').hidden = mode === 'receive';
+  const sending = mode !== 'receive';
+  const what = whatSel.value;
+  $('whatRow').hidden = !sending;
+  $('fileRow').hidden = !sending || what !== 'photo';
+  $('textRow').hidden = !sending || what !== 'text';
+  $('sizeRow').hidden = !sending || what !== 'test';
+  $('photoBox').hidden = !sending || what !== 'photo' || !photoBitmap;
+  $('estimate').hidden = !sending;
+  void updateEstimate();
   $('hint').textContent = {
     loopback: "Turn the Mac's volume up, and keep the room fairly quiet for the first test.",
-    send: 'Put this device 10–30 cm from the receiver, speaker facing its mic. Start the receiver first.',
-    receive: 'Point this mic at the sender, 10–30 cm away. Press Start, then start the sender.',
+    send: 'Start the receiver first. Then hold this device 10–20 cm from it, speaker facing its mic, volume up.',
+    receive: 'Press Start, then start the sender. Keep the devices 10–20 cm apart; closer is faster and safer.',
     sim: 'Runs the transmitter through the simulated room, all inside this page. No sound is played.',
   }[mode];
 }
 modeSel.onchange = updateVisibility;
+whatSel.onchange = updateVisibility;
+profileSel.onchange = () => void updateEstimate();
+textInput.oninput = () => void updateEstimate();
+sizeSel.onchange = () => void updateEstimate();
+originalBox.onchange = () => void updateEstimate();
+pxInput.oninput = () => {
+  $('pxVal').textContent = `${pxInput.value} px`;
+  void updateEstimate();
+};
+fileInput.onchange = async () => {
+  photoBitmap = null;
+  const f = fileInput.files?.[0];
+  if (f && f.type.startsWith('image/')) {
+    try { photoBitmap = await createImageBitmap(f); } catch { photoBitmap = null; }
+  }
+  updateVisibility();
+};
 volume.oninput = () => {
   $('volumeVal').textContent = `${volume.value}%`;
   if (gain) gain.gain.value = Number(volume.value) / 100;
@@ -90,9 +126,25 @@ class Capture extends AudioWorkletProcessor {
 registerProcessor('sd-capture', Capture);
 `;
 
+/** The bytes to send for the current choices (photo shrunk, envelope added). */
 async function payload(): Promise<{ bytes: Uint8Array; label: string }> {
-  const f = fileInput.files?.[0];
-  if (f) {
+  const what = whatSel.value;
+  if (what === 'text') {
+    const text = textInput.value.trim();
+    if (!text) throw new Error('type a message first');
+    const data = new TextEncoder().encode(text);
+    return { bytes: packEnvelope({ name: 'message.txt', mime: 'text/plain;charset=utf-8', data }), label: `a ${data.length}-byte message` };
+  }
+  if (what === 'photo') {
+    const f = fileInput.files?.[0];
+    if (!f) throw new Error('choose a photo or file first');
+    if (photoBitmap && !originalBox.checked) {
+      const c = await compressImage(photoBitmap, Number(pxInput.value));
+      compressed = c;
+      const ext = c.mime === 'image/webp' ? 'webp' : 'jpg';
+      const name = f.name.replace(/\.[^.]*$/, '') + '.' + ext;
+      return { bytes: packEnvelope({ name, mime: c.mime, data: c.bytes }), label: `${name} (${c.width}×${c.height}, ${c.bytes.length} bytes)` };
+    }
     const data = new Uint8Array(await f.arrayBuffer());
     return { bytes: packEnvelope({ name: f.name, mime: f.type || 'application/octet-stream', data }), label: `${f.name} (${f.size} bytes)` };
   }
@@ -100,6 +152,33 @@ async function payload(): Promise<{ bytes: Uint8Array; label: string }> {
   const r = new Prng(Date.now() & 0xffff);
   const data = Uint8Array.from({ length: size }, () => r.nextU32() & 0xff);
   return { bytes: packEnvelope({ name: `test-${size}.bin`, mime: 'application/octet-stream', data }), label: `${size} bytes of random test data` };
+}
+
+/** Airtime for `bytes` with the chosen profile: frames needed × frame length. */
+function airtime(bytes: number): number {
+  const profile = PROFILES[profileSel.value as keyof typeof PROFILES];
+  const t = new Transmitter(new Uint8Array(bytes), { profile, fileId: 1 });
+  const frame = FRAME_SECONDS({ rate: profile.rate, length: t.encoder.blockSize + PACKET_HEADER, toneMap: profile.toneMap });
+  return (t.blocks + 1) * frame; // +1: typical fountain overhead / one lost frame
+}
+
+async function updateEstimate() {
+  const seq = ++estimateSeq;
+  const el = $('estimate');
+  if (modeSel.value === 'receive') { el.textContent = ''; return; }
+  try {
+    const p = await payload();
+    if (seq !== estimateSeq) return;
+    if (whatSel.value === 'photo' && compressed && photoBitmap && !originalBox.checked) {
+      $<HTMLImageElement>('thumb').src = compressed.url;
+    }
+    const secs = airtime(p.bytes.length);
+    const kb = p.bytes.length / 1024;
+    el.textContent = `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB → about ${secs < 90 ? Math.round(secs) + ' s' : (secs / 60).toFixed(1) + ' min'} of sound` +
+      (secs > 120 ? '. That is long: shrink the photo or pick a faster profile.' : '');
+  } catch (e) {
+    if (seq === estimateSeq) el.textContent = '';
+  }
 }
 
 function resetUi() {
@@ -126,6 +205,16 @@ async function start() {
   const profile = PROFILES[profileSel.value as keyof typeof PROFILES];
 
   try {
+    // iPhone Safari only lets audio start inside the tap itself, so the audio
+    // context is created before anything awaits.
+    if (mode !== 'sim') {
+      const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+      // 'playback' keeps sending audible with the silent switch on; the mic needs play-and-record.
+      if (session) session.type = mode === 'send' ? 'playback' : 'play-and-record';
+      ctx = new AudioContext({ sampleRate: SAMPLE_RATE, latencyHint: 'interactive' });
+      void ctx.resume();
+    }
+    void keepAwake();
     rx = new Receiver();
     if (mode !== 'receive') {
       const p = await payload();
@@ -140,7 +229,7 @@ async function start() {
 
     if (mode === 'sim') return runSimulation();
 
-    ctx = new AudioContext({ sampleRate: SAMPLE_RATE, latencyHint: 'interactive' });
+    ctx = ctx!;
     if (ctx.state === 'suspended') await ctx.resume();
     log(`audio context at ${ctx.sampleRate} Hz`);
     if (ctx.sampleRate !== SAMPLE_RATE) throw new Error(`browser gave ${ctx.sampleRate} Hz audio; the modem needs ${SAMPLE_RATE} Hz`);
@@ -270,6 +359,9 @@ function showFile(bytes: Uint8Array, secs: number) {
     a.href = url;
     a.download = env.name;
     a.hidden = false;
+    if (env.mime.startsWith('text/')) {
+      result.textContent = `Message (${secs.toFixed(1)} s): ${new TextDecoder().decode(env.data)}`;
+    }
     if (env.mime.startsWith('image/')) {
       const img = $<HTMLImageElement>('preview');
       img.src = url;
@@ -304,6 +396,13 @@ function runSimulation() {
   }, 100);
 }
 
+let wakeLock: { release(): Promise<void> } | null = null;
+async function keepAwake() {
+  try {
+    wakeLock = await (navigator as Navigator & { wakeLock?: { request(t: string): Promise<{ release(): Promise<void> }> } }).wakeLock?.request('screen') ?? null;
+  } catch { wakeLock = null; }
+}
+
 function setStatus(s: string) {
   $('status').textContent = s;
 }
@@ -317,6 +416,8 @@ async function stop() {
   mic = null;
   capture?.disconnect();
   capture = null;
+  void wakeLock?.release().catch(() => {});
+  wakeLock = null;
   if (ctx) await ctx.close().catch(() => {});
   ctx = null;
   gain = null;
@@ -340,3 +441,12 @@ function saveWav() {
 startBtn.onclick = () => void start();
 stopBtn.onclick = () => void stop();
 saveWavBtn.onclick = saveWav;
+
+// Offline: after the first visit everything is cached, so the page works with
+// no network at all (which is the point of a sound-only link).
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('/sw.js').then(
+    () => navigator.serviceWorker.ready.then(() => { $('offline').textContent = 'Works offline.'; }),
+    () => {},
+  );
+}

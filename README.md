@@ -4,9 +4,24 @@ Send photos and small files between two devices using **only sound**: no
 Wi-Fi, no Bluetooth, no cables. One device plays the data through its speaker
 and the other listens through its microphone.
 
-Status: **step 2 of 4 in progress.** The modem core works end to end in a
-simulated room (step 1). A browser lab page runs it on real speakers and mics
-(step 2). The full design is in [IDEATION.md](IDEATION.md).
+**Live app: https://sonicdrop-blush.vercel.app** (open it once while online;
+it then works offline and can be added to the home screen).
+
+Status: **step 2 of 4.** The modem works end to end in a simulated room
+(step 1). The app runs it on real speakers and mics, with photo shrinking and
+text messages (step 2). Real-device tuning and automatic speed selection come
+next. The full design is in [IDEATION.md](IDEATION.md).
+
+## Using it
+
+1. Open the app on both devices.
+2. On the receiver, choose **Receive** and press **Start**.
+3. On the sender, choose **Send**, pick a photo (drag the size slider to trade
+   quality for time) or type a message, and press **Start**.
+4. Hold the devices 10–20 cm apart, speaker facing mic, volume up.
+
+Start with the **standard** profile. Try **turbo** when the devices are close
+and the room is quiet, and **robust** when it's noisy.
 
 ## How it works
 
@@ -77,7 +92,7 @@ npm test
 npm run bench -- --profile all
 ```
 
-Open the lab page (http://localhost:5178) to test on real hardware:
+Run the app locally (http://localhost:5178):
 
 ```bash
 npm run dev
@@ -109,7 +124,9 @@ src/fountain/  fountain code (systematic random linear over GF(2)), file envelop
 src/modem/     parameters, constellations, frame (de)modulator, Transmitter, Receiver
 src/sim/       simulated room: echo, speaker EQ, talkers, music, whine, claps, drift, clipping
 src/io/        WAV read/write and resampling
-web/           lab page (Vite): loopback / send / receive / simulated
+web/           the app (Vite, offline PWA): send / receive / loopback / simulated
+scripts/       icon renderer
+vercel.json    Vercel deployment config (static build in dist/)
 bench/         benchmark across rooms and profiles; WAV make/decode tools
 test/          unit and end-to-end tests
 ```
